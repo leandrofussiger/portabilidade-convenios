@@ -1,0 +1,15 @@
+${AnsiColor.BLUE}
+   ____           _             _
+  / ___|___ _ __ | |_ _ __ __ _| |
+ | |   / _ \ '_ \| __| '__/ _` | |
+ | |__|  __/ | | | |_| | | (_| | |
+  \____\___/_| |_|\__|_|  \__,_|_|
+   ____                            _
+  / ___|___  _ ____   _____ _ __  (_) ___  ___
+ | |   / _ \| '_ \ \ / / _ \ '_ \ | |/ _ \/ __|
+ | |__| (_) | | | \ V /  __/ | | || | (_) \__ \
+  \____\___/|_| |_|\_/ \___|_| |_|/ |\___/|___/
+                                |__/
+${AnsiColor.BRIGHT_CYAN} :: Central de Convenios (Simulador Mock) :: ${AnsiColor.DEFAULT}(Spring Boot ${spring-boot.version})
+${AnsiStyle.FAINT}    Porta 8081 | Validacao HMAC-SHA256 | 202 Assincrono | 204 Retry-After | Chaos Mode${AnsiStyle.NORMAL}
+

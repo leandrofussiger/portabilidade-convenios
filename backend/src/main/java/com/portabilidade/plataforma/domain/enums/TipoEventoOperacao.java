@@ -1,0 +1,14 @@
+package com.portabilidade.plataforma.domain.enums;
+
+public enum TipoEventoOperacao {
+    OPERACAO_SOLICITADA,
+    SUBMETIDA_CENTRAL,
+    POLL_PENDENTE,
+    POLL_ERRO_TRANSITORIO,
+    OPERACAO_CONFIRMADA,
+    CONTA_RECEBIMENTO_ATUALIZADA,
+    OPERACAO_REJEITADA,
+    FALHA_INTEGRACAO,
+    ENVIADA_DLQ,
+    RETENTATIVA_INICIADA
+}

@@ -41,6 +41,8 @@ Solução fullstack (**Java 21 + Spring Boot 3** e **React + TypeScript**) que s
 ├── docs/
 │   ├── specs/                # Especificação funcional, máquina de estados e contratos de API
 │   ├── adr/                  # Architecture Decision Records (ADR-001 a ADR-004)
+│   ├── diagrams/             # Diagrama de System Design por operação (.png e .svg)
+│   ├── sql/                  # Script consolidado PostgreSQL/Supabase (constraints, trigger e RLS)
 │   └── ai-harness/           # Log completo do uso de IA (prompts, restrições e resultados)
 ├── central-mock/             # Microserviço Spring Boot simulando a Central de Convênios (:8081)
 ├── backend/                  # Plataforma da Nova Credora em Spring Boot 3 (:8080)
@@ -111,11 +113,11 @@ Pré-requisitos: **Java 21**, **Maven 3.9+** e **Node.js 20+**.
 ### Executando os Testes Automatizados
 
 ```bash
-# Testes do simulador da Central (HMAC, idempotência, 204 Retry-After -> CONFIRMADA)
+# Testes do simulador da Central (3 testes: HMAC, idempotência, 204 Retry-After -> CONFIRMADA, novo beneficiário)
 cd central-mock
 mvn test
 
-# Testes da Plataforma (máquina de estados, HMAC, Redis Streams adapter, WireMock E2E)
+# Testes da Plataforma (17 testes: máquina de estados, HMAC, Redis Streams, Redis Cache-Aside, WireMock E2E)
 cd ../backend
 mvn test
 
@@ -128,15 +130,18 @@ npm run build
 
 ## Como Demonstrar os Cenários (Guia de Apresentação)
 
-1. **Opt-in e Agenda:** acesse http://localhost:5173, clique em **Registrar Opt-in** para `BEN-001` (Maria Fernanda Silva). A agenda é liberada exibindo parcelas elegíveis (`ABERTA`) e inelegíveis (`LIQUIDADA` / `PORTADA`).
-2. **Portabilidade Assíncrona + Atualização de Conta:** selecione uma ou mais parcelas `ABERTA`, informe a conta de recebimento destino e clique em **Registrar Operação**.
-   - A operação entra como `PENDENTE_CONFIRMACAO` (com `protocolo` retornado via `202 Accepted`).
-   - O worker em **Redis Streams** realiza polling respeitando `204 No Content` + `Retry-After` até receber `CONFIRMADA`, atualizando a conta de recebimento na plataforma e na agenda da Central.
-3. **Teste de Idempotência ao Vivo:** logo após registrar, clique no botão **Testar Idempotência (Reenviar mesma chave)** — o backend identifica a `Idempotency-Key` repetida e retorna a operação existente (`X-Idempotent-Replay: true`) sem gerar duplicidade local nem na Central.
-4. **Trilha de Auditoria Imutável:** clique em **Trilha de Auditoria** em qualquer operação para visualizar a linha do tempo cronológica de cada evento (`OPERACAO_SOLICITADA` → `SUBMETIDA_CENTRAL` → `POLL_PENDENTE` → `OPERACAO_CONFIRMADA` → `CONTA_RECEBIMENTO_ATUALIZADA`) com status HTTP e retorno da Central.
-5. **Cenários de Erro e Rejeição:** abra a aba **Simulador da Central** para alternar em tempo real entre:
+1. **Cadastro de Novo Beneficiário / Convênio (Simulador + Evicção de Cache):** acesse http://localhost:5173 e clique em **Novo Beneficiário** no Passo 1. Preencha nome, clique em **Gerar** para criar um CPF válido, escolha o convênio/órgão pagador, banco de origem, quantidade e valor das parcelas futuras.
+   - O simulador cria o beneficiário (`BEN-005+`) com agenda de parcelas `ABERTA` e o backend executa **`[CACHE EVICT]`** em `portabilidade:cache:beneficiarios` para atualizar o catálogo imediatamente.
+2. **Opt-in e Agenda de Descontos Futuros:** clique em **Registrar Opt-in** para `BEN-001` (Maria Fernanda Silva) ou para o beneficiário recém-criado. A agenda é consultada em tempo real na Central exibindo parcelas elegíveis (`ABERTA`) e inelegíveis (`LIQUIDADA` / `PORTADA`).
+3. **Portabilidade Assíncrona + Atualização de Conta + Correlation ID (UUID):** selecione uma ou mais parcelas `ABERTA`, informe a conta de recebimento destino e clique em **Registrar Operação**.
+   - O Passo 3 exibe o card fixo **`HTTP 202 Accepted · X-Idempotent-Replay: false`** com o `protocolo` retornado pela Central.
+   - O worker em **Redis Streams** realiza polling respeitando `204 No Content` + `Retry-After` até receber `CONFIRMADA`, atualizando a conta de recebimento na plataforma e na agenda da Central — tudo rastreado nos consoles com o **mesmo `[corr=<UUID>]`** (`X-Correlation-Id` propagado via HTTP e dentro do payload do Redis Stream).
+4. **Teste de Idempotência ao Vivo:** logo após registrar, clique em **Testar Idempotência (Reenviar mesma chave)** — o backend identifica a `Idempotency-Key` repetida, não chama a Central novamente e o card muda para **`HTTP 200 OK · X-Idempotent-Replay: true`** com contador de reenvios bloqueados (`1x bloqueado`), sem gerar duplicidade.
+5. **Trilha de Auditoria Imutável + Cache-Aside de Operações Terminais:** clique em **Trilha de Auditoria** em uma operação finalizada (`CONFIRMADA` ou `REJEITADA`) para visualizar a linha do tempo cronológica de cada evento (`OPERACAO_SOLICITADA` → `SUBMETIDA_CENTRAL` → `POLL_PENDENTE` → `OPERACAO_CONFIRMADA` → `CONTA_RECEBIMENTO_ATUALIZADA`).
+   - Abra a trilha da mesma operação finalizada uma **2ª vez** e observe nos logs do backend **`[CACHE MISS]` → `[CACHE PUT]` (TTL 10 min) → `[CACHE HIT]`** no Redis (operações ainda pendentes consultam sempre o PostgreSQL).
+6. **Cenários de Erro e Rejeição (Chaos Mode):** abra a aba **Simulador da Central** para alternar em tempo real entre:
    - `REJECT_ASYNC`: rejeição assíncrona com motivo exibido na tela e na trilha;
-   - `TRANSIENT_POLL_ERROR_THEN_CONFIRM`: falha 503 transitória no 1º poll recuperada automaticamente com backoff exponencial;
+   - `TRANSIENT_POLL_ERROR_THEN_CONFIRM`: falha 503 transitória no 1º poll recuperada automaticamente com backoff exponencial + jitter;
    - `UNAVAILABLE_503`, `TIMEOUT_REGISTER` e `MALFORMED_RESPONSE`: falha explícita de integração (`FALHA_INTEGRACAO`) com botão **Retentar Operação** reutilizando a mesma `Idempotency-Key`.
 
 ---
@@ -156,8 +161,13 @@ Todas as decisões principais estão documentadas formalmente em [`docs/adr/`](d
    - Assinatura HMAC-SHA256 com janela anti-replay (`X-Timestamp` + `X-Signature` + campo `assinatura` no corpo + verificação da assinatura de resposta da Central em tempo constante).
    - Idempotência combinando frontend (UUID por intenção), lock rápido Redis (`SET NX EX`), constraint `UNIQUE` no PostgreSQL e mapa idempotente na Central.
 4. **[ADR-004 — Trilha de Auditoria Imutável (Append-Only)](docs/adr/ADR-004-append-only-audit-trail.md):**
-   - Entidade `OperacaoEventoEntity` sem setters (`updatable = false`) e repositório restrito estritamente a `save` e leitura (sem `delete`/`update`).
+   - Proteção em dupla camada: entidade `OperacaoEventoEntity` sem setters (`updatable = false`) com repositório restrito a `save` e leitura, além da **trigger PostgreSQL `trg_operacao_eventos_immutable`** bloqueando `UPDATE`/`DELETE` e **RLS** nas tabelas em `V3__postgres_audit_trigger_and_rls.sql`.
    - Transações de banco nunca envolvem chamadas HTTP à Central (`TransactionTemplate`), evitando retenção de conexões sob latência/timeout.
+5. **Cache-Aside Seletivo no Redis (`PlatformCacheService`):**
+   - Cache no catálogo de beneficiários (`portabilidade:cache:beneficiarios`, TTL 60s + evicção explícita ao cadastrar/resetar) e na trilha de operações em estado terminal (`portabilidade:cache:eventos:{id}`, TTL 10 min — dado 100% imutável), com degradação graciosa se o Redis oscilar.
+   - A agenda de parcelas **não** é cacheada deliberadamente para evitar *stale read* sobre elegibilidade de parcelas.
+6. **Observabilidade com Correlation ID (`X-Correlation-Id` via SLF4J MDC):**
+   - Cada requisição recebe um UUID propagado nos logs (`[corr=<UUID>]`), nos headers HTTP entre `backend` ↔ `central-mock` e dentro das mensagens assíncronas do Redis Streams (`PollTaskMessage`).
 
 ---
 
@@ -181,7 +191,7 @@ Todas as decisões principais estão documentadas formalmente em [`docs/adr/`](d
 ## Simulação e Integração com a Central de Convênios
 
 O serviço `central-mock` implementa o contrato mínimo sugerido no enunciado acrescido de:
-- Dados iniciais (*seed*) com 4 beneficiários e parcelas em diferentes estados (`ABERTA`, `LIQUIDADA`, `PORTADA`) para validar regras de elegibilidade;
+- Dados iniciais (*seed*) com 4 beneficiários e parcelas em diferentes estados (`ABERTA`, `LIQUIDADA`, `PORTADA`) para validar regras de elegibilidade, além do endpoint `POST /simulador/beneficiarios` para cadastrar novos beneficiários/convênios e gerar parcelas futuras dinamicamente;
 - Validação rigorosa de **HMAC-SHA256** (cabeçalhos `X-Timestamp`/`X-Signature` e campo `assinatura` do payload) e assinatura das respostas (`X-Signature`);
 - Controle de **idempotência próprio** por `Idempotency-Key`;
 - Resposta `202 Accepted` + `{ protocolo }` seguida de `204 No Content` + `Retry-After` durante o processamento assíncrono até atingir `CONFIRMADA` (quando a própria agenda da Central atualiza status e conta de recebimento) ou `REJEITADA`;
@@ -204,6 +214,7 @@ Conforme exigido pelo desafio, toda a governança de uso de IA está versionada 
 - **HMAC simétrico vs. mTLS / ICP-Brasil:** HMAC-SHA256 com timestamp anti-replay atende ao desafio sem complexidade de PKI; em produção real com registradoras/centrais financeiras, evoluiria para mTLS + JWS assimétrico com rotação de chaves.
 - **Redis Streams + ZSET vs. Kafka/RabbitMQ:** Redis Streams oferece consumer groups, baixa latência e operação simples no mesmo componente usado para o lock de idempotência; para altíssimo volume multi-região, Kafka ou RabbitMQ com delayed exchange seriam alternativas naturais.
 - **Reconciler periódico vs. Debezium/CDC:** um job leve sobre `PENDENTE_CONFIRMACAO` resolve o risco de *dual-write* Postgres/Redis com simplicidade operacional; em larga escala, um Outbox com CDC (Debezium) reduziria latência e carga de leitura.
+- **Cache-Aside seletivo vs. consistência forte na agenda:** cacheamos apenas catálogo cadastral (TTL curto + evicção explícita) e trilhas terminais imutáveis (`CONFIRMADA`/`REJEITADA`), mantendo a agenda sempre consultada em tempo real na Central para nunca operar sobre parcelas com status defasado (*stale read*).
 - **Autenticação de usuários no frontend:** mantida fora de escopo para priorizar a integridade do domínio de portabilidade e segurança da integração B2B com a Central.
 
 ---

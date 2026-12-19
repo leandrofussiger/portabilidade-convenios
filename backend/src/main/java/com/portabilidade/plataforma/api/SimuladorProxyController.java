@@ -10,6 +10,8 @@ import com.portabilidade.plataforma.infrastructure.central.CentralDtos.CriarBene
 import com.portabilidade.plataforma.infrastructure.central.CentralDtos.SimulatorConfigDto;
 import com.portabilidade.plataforma.repository.AutorizacaoRepository;
 import com.portabilidade.plataforma.repository.OperacaoPortabilidadeRepository;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -28,6 +30,7 @@ public class SimuladorProxyController {
     private final PlatformCacheService cacheService;
     private final AutorizacaoRepository autorizacaoRepository;
     private final OperacaoPortabilidadeRepository operacaoRepository;
+    private final CircuitBreakerRegistry circuitBreakerRegistry;
 
     @Operation(summary = "Obter configuração atual da Central Mock")
     @GetMapping("/config")
@@ -91,6 +94,42 @@ public class SimuladorProxyController {
         );
     }
 
+    @Operation(summary = "Consultar estado e métricas em tempo real do Circuit Breaker da Central")
+    @GetMapping("/circuit-breaker")
+    public CircuitBreakerStatusDto getCircuitBreakerStatus() {
+        return toCircuitBreakerDto(circuitBreakerRegistry.circuitBreaker("centralConvenios"));
+    }
+
+    @Operation(summary = "Resetar manualmente o Circuit Breaker da Central para CLOSED")
+    @PostMapping("/circuit-breaker/reset")
+    public CircuitBreakerStatusDto resetCircuitBreaker() {
+        CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("centralConvenios");
+        cb.reset();
+        return toCircuitBreakerDto(cb);
+    }
+
+    private CircuitBreakerStatusDto toCircuitBreakerDto(CircuitBreaker cb) {
+        CircuitBreaker.Metrics m = cb.getMetrics();
+        return new CircuitBreakerStatusDto(
+                cb.getName(),
+                cb.getState().name(),
+                m.getFailureRate(),
+                m.getNumberOfBufferedCalls(),
+                m.getNumberOfFailedCalls(),
+                m.getNumberOfNotPermittedCalls()
+        );
+    }
+
     public record SimuladorResumo(long totalAutorizacoes, long totalOperacoes) {
+    }
+
+    public record CircuitBreakerStatusDto(
+            String name,
+            String state,
+            float failureRate,
+            int bufferedCalls,
+            int failedCalls,
+            long notPermittedCalls
+    ) {
     }
 }

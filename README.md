@@ -117,7 +117,7 @@ Pré-requisitos: **Java 21**, **Maven 3.9+** e **Node.js 20+**.
 cd central-mock
 mvn test
 
-# Testes da Plataforma (17 testes: máquina de estados, HMAC, Redis Streams, Redis Cache-Aside, WireMock E2E)
+# Testes da Plataforma (19 testes: máquina de estados, HMAC, Circuit Breaker + 422, Redis Streams, Redis Cache-Aside, WireMock E2E)
 cd ../backend
 mvn test
 
@@ -139,10 +139,10 @@ npm run build
 4. **Teste de Idempotência ao Vivo:** logo após registrar, clique em **Testar Idempotência (Reenviar mesma chave)** — o backend identifica a `Idempotency-Key` repetida, não chama a Central novamente e o card muda para **`HTTP 200 OK · X-Idempotent-Replay: true`** com contador de reenvios bloqueados (`1x bloqueado`), sem gerar duplicidade.
 5. **Trilha de Auditoria Imutável + Cache-Aside de Operações Terminais:** clique em **Trilha de Auditoria** em uma operação finalizada (`CONFIRMADA` ou `REJEITADA`) para visualizar a linha do tempo cronológica de cada evento (`OPERACAO_SOLICITADA` → `SUBMETIDA_CENTRAL` → `POLL_PENDENTE` → `OPERACAO_CONFIRMADA` → `CONTA_RECEBIMENTO_ATUALIZADA`).
    - Abra a trilha da mesma operação finalizada uma **2ª vez** e observe nos logs do backend **`[CACHE MISS]` → `[CACHE PUT]` (TTL 10 min) → `[CACHE HIT]`** no Redis (operações ainda pendentes consultam sempre o PostgreSQL).
-6. **Cenários de Erro e Rejeição (Chaos Mode):** abra a aba **Simulador da Central** para alternar em tempo real entre:
+6. **Cenários de Erro, Rejeição e Circuit Breaker (Chaos Mode):** abra a aba **Simulador da Central** para alternar em tempo real entre:
    - `REJECT_ASYNC`: rejeição assíncrona com motivo exibido na tela e na trilha;
    - `TRANSIENT_POLL_ERROR_THEN_CONFIRM`: falha 503 transitória no 1º poll recuperada automaticamente com backoff exponencial + jitter;
-   - `UNAVAILABLE_503`, `TIMEOUT_REGISTER` e `MALFORMED_RESPONSE`: falha explícita de integração (`FALHA_INTEGRACAO`) com botão **Retentar Operação** reutilizando a mesma `Idempotency-Key`.
+   - `UNAVAILABLE_503`, `TIMEOUT_REGISTER` e `MALFORMED_RESPONSE`: falha explícita de integração (`FALHA_INTEGRACAO`) com botão **Retentar Operação** reutilizando a mesma `Idempotency-Key`. Ao provocar falhas técnicas consecutivas (`503`/timeout), o **Circuit Breaker** (`centralConvenios`) abre automaticamente (`OPEN` por 15s, visível em `http://localhost:8080/actuator/health` e `/actuator/circuitbreakers`), falhando rápido com `CIRCUIT_BREAKER_ABERTO` sem sobrecarregar a Central.
 
 ---
 
@@ -179,7 +179,7 @@ Todas as decisões principais estão documentadas formalmente em [`docs/adr/`](d
 | Backend / Central | **Springdoc OpenAPI (`springdoc-openapi-starter-webmvc-ui`)** | Documentação interativa Swagger UI (`/swagger-ui.html`) para testes locais e inspeção de contratos |
 | Backend / Central | **Lombok** | Redução de boilerplate (`@RequiredArgsConstructor`, `@Slf4j`, `@Getter`), evitando `@Data`/`@Setter` em entidades JPA para preservar máquina de estados e imutabilidade da auditoria |
 | Backend | **Flyway (`flyway-core`, `flyway-database-postgresql`)** | Versionamento determinístico do schema SQL compatível com PostgreSQL e H2 |
-| Backend | **Resilience4j (`resilience4j-spring-boot3`)** | Retry com backoff exponencial em chamadas transitórias à Central sem acoplamento manual |
+| Backend | **Resilience4j (`resilience4j-spring-boot3`)** | `@Retry` com backoff exponencial + `@CircuitBreaker` (janela de 6 chamadas, 50% de erro técnico abre por 15s, ignorando rejeições de negócio 422) com health indicator no Actuator |
 | Backend (Test) | **WireMock Standalone 3.9** | Simulação fiel de HTTP (timeouts, 503, JSON malformado, `204 Retry-After` em cenários) nos testes automatizados |
 | Backend | **PostgreSQL Driver + H2** | PostgreSQL como banco principal em produção/Docker; H2 em modo PostgreSQL para testes rápidos e profile `local` |
 | Frontend | **React 18 + TypeScript + Vite** | Tipagem estrita ponta a ponta nos contratos de API e feedback rápido de desenvolvimento |
@@ -224,5 +224,5 @@ Conforme exigido pelo desafio, toda a governança de uso de IA está versionada 
 1. **Testcontainers (PostgreSQL + Redis reais)** rodando no CI (GitHub Actions) para validar o fluxo completo do `RedisStreamPollQueueAdapter` (incluindo script Lua e `XAUTOCLAIM` de consumers órfãos) em containers efêmeros.
 2. **Observabilidade completa:** OpenTelemetry (tracing distribuído correlacionando `traceId` entre Frontend → Backend → Redis Stream → Central Mock), métricas Prometheus/Micrometer (latência por endpoint da Central, taxa de retry, tamanho da DLQ) e logs estruturados em JSON.
 3. **Webhooks / SSE (Server-Sent Events):** suporte opcional a callback assíncrono (webhook assinado) da Central além do polling, e push em tempo real via SSE/WebSocket para o frontend eliminar o polling HTTP da UI.
-4. **Circuit Breaker (Resilience4j) + Bulkhead** dedicados para proteger o sistema durante quedas prolongadas da Central, além de tela de reprocessamento manual da DLQ.
+4. **Bulkhead (Resilience4j) + Painel de DLQ:** isolamento de pool de threads por integração externa e tela administrativa para inspecionar e reprocessar manualmente mensagens enviadas para `portabilidade:status-poll:dlq`.
 5. **Autenticação OAuth2/JWT + RBAC** (papéis Operador, Auditor e Admin) vinculando o usuário autenticado a cada evento da trilha de auditoria.

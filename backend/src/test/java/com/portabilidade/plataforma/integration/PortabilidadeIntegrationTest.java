@@ -13,6 +13,8 @@ import com.portabilidade.plataforma.infrastructure.queue.InMemoryPollQueueAdapte
 import com.portabilidade.plataforma.infrastructure.queue.PollTaskMessage;
 import com.portabilidade.plataforma.repository.AutorizacaoRepository;
 import com.portabilidade.plataforma.repository.OperacaoPortabilidadeRepository;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -55,6 +57,9 @@ class PortabilidadeIntegrationTest {
     @Autowired
     private InMemoryPollQueueAdapter inMemoryQueue;
 
+    @Autowired
+    private CircuitBreakerRegistry circuitBreakerRegistry;
+
     @BeforeAll
     static void startWireMock() {
         wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
@@ -77,6 +82,7 @@ class PortabilidadeIntegrationTest {
     void setUp() {
         wireMock.resetAll();
         inMemoryQueue.clearAll();
+        circuitBreakerRegistry.circuitBreaker("centralConvenios").reset();
         stubCatalogoEOptIn("BEN-001", "CONV-INSS-01");
         stubAgendaAberta("BEN-001", "PARC-001-01", "CONV-INSS-01", 420.50);
         if (!autorizacaoService.possuiAutorizacaoAtiva("BEN-001")) {
@@ -290,6 +296,53 @@ class PortabilidadeIntegrationTest {
         );
         assertThat(malformedOp.operacao().status()).isEqualTo(OperacaoStatus.FALHA_INTEGRACAO);
         assertThat(malformedOp.operacao().erroIntegracao()).contains("RESPOSTA_MALFORMADA");
+    }
+
+    @Test
+    void deveAbrirCircuitBreakerAposFalhasConsecutivasEFalharRapidoSemChamarCentral() {
+        wireMock.stubFor(post(urlEqualTo("/operacoes-portabilidade"))
+                .willReturn(aResponse().withStatus(503).withBody("{\"mensagem\":\"Central fora do ar\"}")));
+
+        // Cada operacao faz 2 tentativas (@Retry maxAttempts=2), portanto 2 operacoes geram 4 chamadas falhas (minimumNumberOfCalls=4)
+        portabilidadeService.iniciarPortabilidade(
+                new CriarOperacaoRequest("BEN-001", List.of("PARC-001-01"), new ContaRecebimentoDto("341", "0001", "303030-1")),
+                "idem-cb-1-" + UUID.randomUUID()
+        );
+        portabilidadeService.iniciarPortabilidade(
+                new CriarOperacaoRequest("BEN-001", List.of("PARC-001-01"), new ContaRecebimentoDto("341", "0001", "303030-1")),
+                "idem-cb-2-" + UUID.randomUUID()
+        );
+
+        CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("centralConvenios");
+        assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        wireMock.verify(4, postRequestedFor(urlEqualTo("/operacoes-portabilidade")));
+
+        // 3a operacao com o circuito ABERTO deve falhar rapido (CIRCUIT_BREAKER_ABERTO) SEM chamar a Central novamente!
+        CriarOperacaoResult blocked = portabilidadeService.iniciarPortabilidade(
+                new CriarOperacaoRequest("BEN-001", List.of("PARC-001-01"), new ContaRecebimentoDto("341", "0001", "303030-1")),
+                "idem-cb-3-" + UUID.randomUUID()
+        );
+
+        assertThat(blocked.operacao().status()).isEqualTo(OperacaoStatus.FALHA_INTEGRACAO);
+        assertThat(blocked.operacao().erroIntegracao()).contains("CIRCUIT_BREAKER_ABERTO");
+        wireMock.verify(4, postRequestedFor(urlEqualTo("/operacoes-portabilidade")));
+    }
+
+    @Test
+    void deveManterCircuitBreakerFechadoQuandoCentralRetornarRejeicaoDeNegocio422() {
+        wireMock.stubFor(post(urlEqualTo("/operacoes-portabilidade"))
+                .willReturn(aResponse().withStatus(422).withBody("{\"mensagem\":\"Parcela inelegivel\"}")));
+
+        for (int i = 0; i < 5; i++) {
+            CriarOperacaoResult res = portabilidadeService.iniciarPortabilidade(
+                    new CriarOperacaoRequest("BEN-001", List.of("PARC-001-01"), new ContaRecebimentoDto("341", "0001", "404040-1")),
+                    "idem-422-" + i + "-" + UUID.randomUUID()
+            );
+            assertThat(res.operacao().status()).isEqualTo(OperacaoStatus.REJEITADA);
+        }
+
+        CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("centralConvenios");
+        assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
     }
 
     private void stubCatalogoEOptIn(String benId, String convId) {

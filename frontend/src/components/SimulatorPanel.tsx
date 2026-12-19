@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw, Save, Sliders, Zap } from 'lucide-react';
+import { RotateCcw, Save, ShieldAlert, ShieldCheck, Sliders, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import type { SimulatorConfig, SimulatorMode } from '../types/api';
@@ -44,6 +44,21 @@ export function SimulatorPanel() {
   const { data: config, isLoading, isError } = useQuery({
     queryKey: ['simulator-config'],
     queryFn: api.getSimulatorConfig,
+  });
+
+  const { data: cbStatus } = useQuery({
+    queryKey: ['circuit-breaker-status'],
+    queryFn: api.getCircuitBreakerStatus,
+    refetchInterval: 2000,
+  });
+
+  const resetCbMutation = useMutation({
+    mutationFn: api.resetCircuitBreaker,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['circuit-breaker-status'], updated);
+      setFeedback('Circuit Breaker resetado manualmente para CLOSED.');
+      setTimeout(() => setFeedback(null), 3000);
+    },
   });
 
   const [form, setForm] = useState<SimulatorConfig>({
@@ -127,6 +142,62 @@ export function SimulatorPanel() {
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800">
           <Zap className="h-4 w-4" />
           {feedback}
+        </div>
+      )}
+
+      {cbStatus && (
+        <div
+          className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
+            cbStatus.state === 'OPEN'
+              ? 'border-rose-300 bg-rose-50'
+              : cbStatus.state === 'HALF_OPEN'
+                ? 'border-amber-300 bg-amber-50'
+                : 'border-emerald-200 bg-emerald-50/50'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            {cbStatus.state === 'OPEN' ? (
+              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+            ) : (
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            )}
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-900">
+                  Circuit Breaker (Resilience4j · {cbStatus.name})
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                    cbStatus.state === 'OPEN'
+                      ? 'bg-rose-600 text-white'
+                      : cbStatus.state === 'HALF_OPEN'
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-emerald-600 text-white'
+                  }`}
+                >
+                  {cbStatus.state}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600">
+                Chamadas na janela: <strong>{cbStatus.bufferedCalls}</strong> · Falhas técnicas:{' '}
+                <strong>{cbStatus.failedCalls}</strong> · Bloqueadas (fail-fast):{' '}
+                <strong>{cbStatus.notPermittedCalls}</strong> · Taxa:{' '}
+                <strong>{cbStatus.failureRate < 0 ? '0%' : `${cbStatus.failureRate.toFixed(0)}%`}</strong>
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Para testar: ative <strong>UNAVAILABLE_503</strong> ou <strong>TIMEOUT_REGISTER</strong> e dispare 2 operações → o disjuntor abre (OPEN por 15s) e bloqueia a 3ª chamada com <code>CIRCUIT_BREAKER_ABERTO</code>.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => resetCbMutation.mutate()}
+            disabled={resetCbMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Resetar Disjuntor
+          </button>
         </div>
       )}
 

@@ -138,3 +138,12 @@ export interface CriarBeneficiarioPayload {
   quantidadeParcelas: number;
   valorParcela: number;
 }
+
+export interface CircuitBreakerStatus {
+  name: string;
+  state: 'CLOSED' | 'OPEN' | 'HALF_OPEN' | string;
+  failureRate: number;
+  bufferedCalls: number;
+  failedCalls: number;
+  notPermittedCalls: number;
+}

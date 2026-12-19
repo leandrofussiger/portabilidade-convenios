@@ -1,6 +1,7 @@
 import type {
   Autorizacao,
   BeneficiarioResumo,
+  CircuitBreakerStatus,
   CriarBeneficiarioPayload,
   CriarOperacaoHttpResult,
   CriarOperacaoPayload,
@@ -111,5 +112,13 @@ export const api = {
     requestJson<BeneficiarioResumo>('/api/simulador/beneficiarios', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  getCircuitBreakerStatus: () =>
+    requestJson<CircuitBreakerStatus>('/api/simulador/circuit-breaker'),
+
+  resetCircuitBreaker: () =>
+    requestJson<CircuitBreakerStatus>('/api/simulador/circuit-breaker/reset', {
+      method: 'POST',
     }),
 };

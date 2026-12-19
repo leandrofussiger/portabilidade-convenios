@@ -150,13 +150,15 @@
   <!-- Box 3: Resilience4j + HMAC -->
   <rect x="696" y="674" width="222" height="168" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
   <!-- Shield Icon -->
-  <path d="M807 690 L825 697 V712 C825 723 817 731 807 735 C797 731 789 723 789 712 V697 Z" fill="#0D9488"/>
-  <path d="M800 712 L805 717 L815 706" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="807" y="754" text-anchor="middle" font-size="15" font-weight="700" fill="#0F172A">Resilience4j + HMAC</text>
-  <rect x="712" y="766" width="190" height="28" rx="7" fill="#ECFEFF" stroke="#A5F3FC"/>
-  <text x="807" y="784" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0E7490">Retry: 2x Backoff Exponencial</text>
-  <rect x="712" y="800" width="190" height="28" rx="7" fill="#F0FDF4" stroke="#BBF7D0"/>
-  <text x="807" y="818" text-anchor="middle" font-size="11.5" font-weight="700" fill="#15803D">Timeout + Assinatura HMAC</text>
+  <path d="M807 686 L824 692 V706 C824 716 816 724 807 727 C798 724 790 716 790 706 V692 Z" fill="#0D9488"/>
+  <path d="M800 706 L805 711 L815 700" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="807" y="746" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0F172A">Resilience4j + HMAC</text>
+  <rect x="708" y="756" width="198" height="24" rx="6" fill="#ECFEFF" stroke="#A5F3FC"/>
+  <text x="807" y="772" text-anchor="middle" font-size="11" font-weight="700" fill="#0E7490">Retry 2x + Backoff Exponencial</text>
+  <rect x="708" y="784" width="198" height="24" rx="6" fill="#FFF7ED" stroke="#FDBA74"/>
+  <text x="807" y="800" text-anchor="middle" font-size="11" font-weight="700" fill="#C2410C">Circuit Breaker (50% / 15s OPEN)</text>
+  <rect x="708" y="812" width="198" height="22" rx="6" fill="#F0FDF4" stroke="#BBF7D0"/>
+  <text x="807" y="827" text-anchor="middle" font-size="10.8" font-weight="700" fill="#15803D">Timeout + Assinatura HMAC-SHA256</text>
 
   <!-- Arrow 3 -> 4 -->
   <line x1="918" y1="758" x2="954" y2="758" stroke="#475569" stroke-width="2.5" marker-end="url(#arrowSlate)"/>

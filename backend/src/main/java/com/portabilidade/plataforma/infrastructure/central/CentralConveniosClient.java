@@ -7,6 +7,8 @@ import com.portabilidade.plataforma.domain.exception.CentralIntegrationException
 import com.portabilidade.plataforma.domain.exception.RetryableCentralException;
 import com.portabilidade.plataforma.infrastructure.central.CentralDtos.*;
 import com.portabilidade.plataforma.infrastructure.security.HmacSigner;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -91,6 +93,7 @@ public class CentralConveniosClient {
     }
 
     @Retry(name = "centralRegister")
+    @CircuitBreaker(name = "centralConvenios", fallbackMethod = "registrarOperacaoCircuitBreakerFallback")
     public ProtocoloCentralResponse registrarOperacao(OperacaoPortabilidadeCentralRequest request, String idempotencyKey) {
         String path = "/operacoes-portabilidade";
         try {
@@ -172,6 +175,25 @@ public class CentralConveniosClient {
         } catch (Exception ex) {
             throw translateException("registrarOperacao", ex);
         }
+    }
+
+    @SuppressWarnings("unused")
+    private ProtocoloCentralResponse registrarOperacaoCircuitBreakerFallback(
+            OperacaoPortabilidadeCentralRequest request,
+            String idempotencyKey,
+            CallNotPermittedException ex
+    ) {
+        log.warn("[CIRCUIT-BREAKER] Circuito ABERTO para Central de Convenios — bloqueando chamada fail-fast (beneficiario={}, idempotencyKey={})",
+                request.beneficiarioId(), idempotencyKey);
+        throw new CentralIntegrationException(
+                "CIRCUIT_BREAKER_ABERTO",
+                "Circuito de protecao ABERTO devido a instabilidade consecutiva da Central de Convenios. Aguarde alguns segundos e clique em Retentar.",
+                503,
+                false,
+                false,
+                ex.getMessage(),
+                ex
+        );
     }
 
     public StatusPollResponse consultarStatus(String protocolo) {
